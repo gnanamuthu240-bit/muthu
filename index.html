@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>சேர்வுகள் வினாடி-வினா (4 நிமிடங்கள்)</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; background: #f7f9fc; color: #1f2937; }
+    .card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,.06); margin-bottom: 16px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: #111827; color: #fff; padding: 12px 16px; border-radius: 8px; z-index: 10; }
+    .timer { font-size: 1.2rem; font-weight: bold; color: #34d399; }
+    .q { margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid #e5e7eb; }
+    label { display: block; margin: 6px 0; cursor: pointer; }
+    input[type="text"] { width: 100%; padding: 8px 10px; margin: 6px 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; }
+    button { background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 6px; cursor: pointer; font-size: 1rem; }
+    button.wa { background: #16a34a; margin-left: 8px; }
+    .hidden { display: none; }
+    .result { font-size: 1.25rem; font-weight: bold; color: #065f46; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div><strong>சேர்வுகள் வினாடி-வினா</strong> (5 கேள்விகள் • 5 மதிப்பெண்)</div>
+    <div class="timer" id="timer">04:00</div>
+  </div>
+
+  <div class="card" id="startCard">
+    <h2>மாணவர் விவரங்கள்</h2>
+    <label>மாணவரின் பெயர்
+      <input type="text" id="studentName" placeholder="முழுப் பெயரை உள்ளிடவும்" required />
+    </label>
+    <label>பதிவு எண் / Roll Number
+      <input type="text" id="regNo" placeholder="பதிவு எண்ணை உள்ளிடவும்" required />
+    </label>
+    <button onclick="startQuiz()">தேர்வைத் தொடங்கு (ஒரே ஒரு முயற்சி)</button>
+    <button class="wa" onclick="shareWhatsApp()">WhatsApp-இல் பகிர்</button>
+    <p id="lockMsg" style="color:#b91c1c; font-weight:bold;"></p>
+  </div>
+
+  <form class="card hidden" id="quizForm" onsubmit="event.preventDefault(); submitQuiz(false);">
+    <div id="questionsContainer"></div>
+    <button type="submit">தேர்வைச் சமர்ப்பி</button>
+  </form>
+
+  <div class="card hidden" id="resultCard">
+    <h2>சமர்ப்பிப்பு முடிந்தது</h2>
+    <p class="result" id="scoreText"></p>
+    <p id="syncStatus"></p>
+    <button class="wa" onclick="shareScoreWhatsApp()">என் மதிப்பெண்ணை WhatsApp-இல் பகிர்</button>
+  </div>
+
+  <script>
+    // Google Sheets-இல் மதிப்பெண்களைப் பெற உங்கள் Google Apps Script Web App URL-ஐ இங்கே இடவும்
+    const RESULTS_WEBHOOK_URL = "";
+
+    const QUIZ = [
+      { q: "1. 7 மாணவர்களில் 3 பேரைத் தேர்ந்தெடுத்துக் குழு அமைக்க எத்தனை வழிகள்?", opts: ["21", "35", "42", "210"], ans: 1 },
+      { q: "2. C(10,0) + C(10,10) இன் மதிப்பு:", opts: ["0", "1", "2", "20"], ans: 2 },
+      { q: "3. 6 ஆண்கள், 4 பெண்களில் குறைந்தது 1 பெண் கொண்ட 3 பேர் குழுக்கள்:", opts: ["20", "80", "100", "120"], ans: 2 },
+      { q: "4. C(n,3) = C(n,7) எனில், n இன் மதிப்பு என்ன?", opts: ["4", "10", "21", "12"], ans: 1 },
+      { q: "5. வட்டத்தின் 8 புள்ளிகளை இணைத்து வரையக்கூடிய நாண்கள்:", opts: ["16", "28", "56", "64"], ans: 1 }
+    ];
+
+    let timeLeft = 240; // 4 நிமிடங்கள்
+    let intervalId = null;
+    let student = { name: "", regNo: "" };
+    let lastScore = 0;
+
+    function attemptKey(reg) {
+      return "comb_quiz_done_" + reg.trim().toUpperCase();
+    }
+
+    function startQuiz() {
+      const name = document.getElementById("studentName").value.trim();
+      const regNo = document.getElementById("regNo").value.trim();
+      if (!name || !regNo) {
+        alert("பெயர் மற்றும் பதிவு எண் இரண்டையும் உள்ளிடவும்.");
+        return;
+      }
+      if (localStorage.getItem(attemptKey(regNo))) {
+        document.getElementById("lockMsg").textContent = "முயற்சி தடுக்கப்பட்டது: இந்தப் பதிவு எண்ணில் ஏற்கெனவே தேர்வு சமர்ப்பிக்கப்பட்டுள்ளது.";
+        return;
+      }
+      student = { name, regNo };
+      renderQuestions();
+      document.getElementById("startCard").classList.add("hidden");
+      document.getElementById("quizForm").classList.remove("hidden");
+
+      intervalId = setInterval(() => {
+        timeLeft--;
+        updateTimer();
+        if (timeLeft <= 0) {
+          clearInterval(intervalId);
+          submitQuiz(true);
+        }
+      }, 1000);
+    }
+
+    function updateTimer() {
+      const m = String(Math.floor(timeLeft / 60)).padStart(2, "0");
+      const s = String(timeLeft % 60).padStart(2, "0");
+      document.getElementById("timer").textContent = `${m}:${s}`;
+    }
+
+    function renderQuestions() {
+      const container = document.getElementById("questionsContainer");
+      container.innerHTML = QUIZ.map((item, idx) => `
+        <div class="q">
+          <div><strong>${item.q}</strong></div>
+          ${item.opts.map((opt, oIdx) => `
+            <label><input type="radio" name="q${idx}" value="${oIdx}" /> ${opt}</label>
+          `).join("")}
+        </div>
+      `).join("");
+    }
+
+    async function submitQuiz(autoSubmitted) {
+      clearInterval(intervalId);
+      let score = 0;
+      QUIZ.forEach((item, idx) => {
+        const chosen = document.querySelector(`input[name="q${idx}"]:checked`);
+        if (chosen && Number(chosen.value) === item.ans) score++;
+      });
+      lastScore = score;
+      localStorage.setItem(attemptKey(student.regNo), JSON.stringify({ score, ts: new Date().toISOString() }));
+
+      document.getElementById("quizForm").classList.add("hidden");
+      document.getElementById("resultCard").classList.remove("hidden");
+      document.getElementById("scoreText").textContent =
+        `${student.name} (${student.regNo}) — மதிப்பெண்: ${score} / ${QUIZ.length} ${autoSubmitted ? "(நேரம் முடிந்ததால் தானாகச் சமர்ப்பிக்கப்பட்டது)" : ""}`;
+
+      if (RESULTS_WEBHOOK_URL) {
+        try {
+          await fetch(RESULTS_WEBHOOK_URL, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: student.name,
+              regNo: student.regNo,
+              score,
+              total: QUIZ.length,
+              submittedAt: new Date().toISOString()
+            })
+          });
+          document.getElementById("syncStatus").textContent = "மதிப்பெண்கள் ஆசிரியர் தாளில் சேமிக்கப்பட்டன.";
+        } catch {
+          document.getElementById("syncStatus").textContent = "தானாக அனுப்ப முடியவில்லை; WhatsApp மூலம் பகிரவும்.";
+        }
+      } else {
+        document.getElementById("syncStatus").textContent = "Webhook URL இன்னும் சேர்க்கப்படவில்லை (Google Apps Script URL சேர்க்கவும்).";
+      }
+    }
+
+    function shareWhatsApp() {
+      const text = encodeURIComponent(`சேர்வுகள் வினாடி-வினா (5 கேள்விகள், 4 நிமிடம், 1 முயற்சி): ${window.location.href}`);
+      window.open(`https://wa.me/?text=${text}`, "_blank");
+    }
+
+    function shareScoreWhatsApp() {
+      const text = encodeURIComponent(`சேர்வுகள் வினாடி-வினா முடிவு — ${student.name} (${student.regNo}): ${lastScore}/${QUIZ.length}`);
+      window.open(`https://wa.me/?text=${text}`, "_blank");
+    }
+  </script>
+</body>
+</html>
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    const data = JSON.parse(e.postData.contents);
+    const regNo = String(data.regNo || "").trim().toUpperCase();
+
+    if (!regNo) {
+      return ContentService.createTextOutput("MISSING_REG");
+    }
+
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      const existingRegs = sheet.getRange(2, 3, lastRow - 1, 1).getValues().flat();
+      const normalized = existingRegs.map(v => String(v).trim().toUpperCase());
+      if (normalized.includes(regNo)) {
+        return ContentService.createTextOutput("DUPLICATE");
+      }
+    }
+
+    // நெடுவரிசைகள்: Timestamp | Name | RegNo | Score | Total | AutoSubmitted
+    sheet.appendRow([
+      new Date(),
+      data.name,
+      regNo,
+      data.score,
+      data.total,
+      data.autoSubmitted ? "YES" : "NO"
+    ]);
+
+    return ContentService.createTextOutput("SAVED");
+  } finally {
+    lock.releaseLock();
+  }
+}
